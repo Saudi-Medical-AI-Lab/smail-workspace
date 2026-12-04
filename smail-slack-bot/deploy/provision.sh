@@ -5,7 +5,7 @@ BOT_HOST="${1:?usage: provision.sh bot.example.com preview.example.com}"
 PREVIEW_HOST="${2:?usage: provision.sh bot.example.com preview.example.com}"
 
 apt-get update -y && apt-get upgrade -y
-apt-get install -y curl git tar ufw caddy ca-certificates
+apt-get install -y curl git tar ufw caddy ca-certificates fonts-noto-core fonts-noto-ui-core fonts-noto-color-emoji
 # Node 22
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs
 # Claude CLI (needed on the server; login is by token, see README)
@@ -43,3 +43,6 @@ systemctl reload caddy || systemctl restart caddy
 # Bot service (code arrives later via deploy.sh)
 cp /dev/null /etc/smail-slack-bot.env && chmod 600 /etc/smail-slack-bot.env && chown smailbot /etc/smail-slack-bot.env
 echo "Done. Next: fill /etc/smail-slack-bot.env (see deploy/.env.example), install the systemd unit, then run deploy.sh from your laptop."
+
+# Poster skill: a headless browser (installed once, used only to render poster images)
+sudo -u smailbot -H sh -c 'cd /opt/smail/smail-slack-bot 2>/dev/null && npx playwright install chromium' || echo "Run 'npx playwright install --with-deps chromium' in /opt/smail/smail-slack-bot after the first deploy (needed for the poster skill)."

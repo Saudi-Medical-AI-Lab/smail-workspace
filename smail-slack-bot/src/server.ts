@@ -4,6 +4,7 @@ import { checkSiblings } from "./preflight";
 import { openDb, type Job } from "./db";
 import { normalizeImage, downloadSlackFile } from "./images";
 import { approve, choose, confirm, decline, newJobId, notQuite, runJob, type Notifier } from "./worker";
+import { routeSkill, skillUsers } from "./skills/index";
 import { isTrivial, makeLimiter, runClaude } from "./parser";
 import type { Attachment } from "./apply";
 import * as M from "./messages";
@@ -37,6 +38,7 @@ const notifier: Notifier = {
     return r.ts!;
   },
   async note(job: Job, m: Msg) { await app.client.chat.postMessage({ channel: job.channel, thread_ts: job.thread_ts, text: m.text, blocks: m.blocks }); },
+  async upload(job: Job, data: Buffer, name: string, title: string) { await app.client.filesUploadV2({ channel_id: job.channel, thread_ts: job.thread_ts, file: data, filename: name, title }); },
   async remove(job: Job) { if (job.message_ts) await app.client.chat.delete({ channel: job.channel, ts: job.message_ts }).catch(() => {}); },
   async alert(m: Msg) { await app.client.chat.postMessage({ channel: c.channelId, text: m.text, blocks: m.blocks }); },
 };
@@ -83,12 +85,18 @@ async function handleRequest(event: any, eventId: string, implicit: boolean) {
 
   if (implicit && !hasFiles && isTrivial(text)) return; // "ok", emoji: no reply and no model call
   if (!modelBudget()) return void (await reply(":hourglass_flowing_sand: I'm getting a lot of messages at once. Please wait a few minutes and try again."));
+  const skill = routeSkill(text);
+  if (skill !== "website" && !skillUsers(skill).includes(user)) {
+    db.audit(user, "denied_skill:" + skill);
+    if (implicit) return;
+    return void (await reply(M.failed(`The ${skill} skill is only for named team members. Ask an admin to add you.`)));
+  }
   void react(event.channel, event.ts, "eyes"); // seen: the bot has this message
   const id = newJobId();
   const urls: string[] = (event.files ?? []).filter((f: any) => /^image\//.test(f.mimetype ?? "")).slice(0, 10).map((f: any) => f.url_private_download ?? f.url_private);
   pending.set(id, { urls, quiet: implicit, ts: event.ts, channel: event.channel });
   const context = await threadContext(event);
-  db.createJob({ id, channel: event.channel, thread_ts: event.thread_ts ?? event.ts, requester: user, text: (context + (text || "(see attached image)")), kind: "edit" });
+  db.createJob({ id, channel: event.channel, thread_ts: event.thread_ts ?? event.ts, requester: user, text: (context + (text || "(see attached image)")), kind: "edit", skill });
   db.update(id, { files: JSON.stringify(urls) });
   db.audit(user, "request", id, text.slice(0, 200));
   void drain();
@@ -169,7 +177,9 @@ for (const action of ["approve", "decline"] as const) {
     if (body.channel?.id !== c.channelId) return; // buttons only work in the bot's own channel
     const user: string = body.user.id;
     const id: string = a.value;
-    if (!canRequest(c.approvers, user)) {
+    const owner = db.getJob(id);
+    const allowed = owner && owner.skill !== "website" ? skillUsers(owner.skill).includes(user) : canRequest(c.approvers, user); // email/Drive skills: named people only
+    if (!allowed) {
       db.audit(user, "denied_" + action, id);
       return void (await app.client.chat.postEphemeral({ channel: body.channel.id, user, text: M.denied("Only approvers can approve or decline changes.") }));
     }

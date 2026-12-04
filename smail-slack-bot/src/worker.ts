@@ -20,6 +20,8 @@ export interface Notifier {
   alert(m: Msg): Promise<void>;
   /** Delete the job's status message (used when a message turns out not to be a request). */
   remove?(job: Job): Promise<void>;
+  /** Attach a file in the job's thread (posters). Needs the files:write permission. */
+  upload?(job: Job, data: Buffer, name: string, title: string): Promise<void>;
 }
 
 const repoFor = (c: Config, branch: string) =>
@@ -28,6 +30,7 @@ const adminFor = (c: Config) => new GitHubAdmin({ owner: c.githubOwner, repo: c.
 
 /** Runs one queued job: parse -> branch -> apply -> validate -> preview -> ask for approval. */
 export async function runJob(c: Config, db: Db, n: Notifier, job: Job, attachments: Attachment[], quiet = false, skipConfirm = false): Promise<void> {
+  if (job.skill && job.skill !== "website") return (await import("./skills/runner")).runSkillJob(c, db, n, job, quiet);
   const admin = adminFor(c);
   try {
     db.update(job.id, { state: "parsing" });
@@ -148,7 +151,7 @@ export async function buildAndReview(c: Config, db: Db, n: Notifier, job: Job, o
   }
 }
 
-async function failJob(c: Config, db: Db, n: Notifier, job: Job, e: unknown): Promise<void> {
+export async function failJob(c: Config, db: Db, n: Notifier, job: Job, e: unknown): Promise<void> {
   db.update(job.id, { state: "failed", error: e instanceof Error ? e.message.slice(0, 300) : "unknown" });
   await cleanup(c, db, job.id);
   if (e instanceof ClaudeAuthError) {
@@ -195,6 +198,7 @@ export async function approve(c: Config, db: Db, n: Notifier, id: string, actor:
   if (!job) return;
   if (!db.transition(id, "awaiting_approval", "merging")) return; // already handled (double click)
   db.audit(actor, "approve", id);
+  if (job.skill && job.skill !== "website") return (await import("./skills/runner")).approveSkill(c, db, n, job, actor);
   const items = itemsOf(job);
   try {
     if (c.dryRun) { await cleanup(c, db, id); db.update(id, { state: "declined" }); await n.status(job, M.dryRunDone(actor, items)); return; }
@@ -222,6 +226,7 @@ export async function decline(c: Config, db: Db, n: Notifier, id: string, actor:
   const job = db.getJob(id);
   if (!job || !db.transition(id, "awaiting_approval", "declined")) return;
   db.audit(actor, "decline", id);
+  if (job.skill && job.skill !== "website") return void (await n.status(job, M.skillDiscarded(actor)));
   await cleanup(c, db, id);
   await n.status(job, M.declined(actor, itemsOf(job)));
 }

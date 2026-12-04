@@ -7,10 +7,10 @@ export interface Job {
   id: string; state: JobState; channel: string; thread_ts: string; requester: string; text: string;
   branch: string | null; slug: string | null; pr: number | null; summary: string | null; kind: "edit" | "undo";
   message_ts: string | null; created_at: number; error: string | null;
-  ops: string | null; files: string | null; // parsed operations and Slack file urls, kept while waiting for the user to confirm
+  ops: string | null; files: string | null; skill: string; // parsed operations and Slack file urls, kept while waiting for the user to confirm
 }
 
-const UPDATABLE = new Set(["state", "channel", "thread_ts", "requester", "text", "branch", "slug", "pr", "summary", "kind", "message_ts", "error", "ops", "files"]);
+const UPDATABLE = new Set(["state", "channel", "thread_ts", "requester", "text", "branch", "slug", "pr", "summary", "kind", "message_ts", "error", "ops", "files", "skill"]);
 
 export function openDb(path: string) {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -26,7 +26,7 @@ export function openDb(path: string) {
     CREATE TABLE IF NOT EXISTS audit (at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, job_id TEXT, detail TEXT);
     CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
   `);
-  for (const col of ['ops TEXT', 'files TEXT']) { try { db.exec(`ALTER TABLE jobs ADD COLUMN ${col}`); } catch { /* already there */ } }
+  for (const col of ['ops TEXT', 'files TEXT', "skill TEXT NOT NULL DEFAULT 'website'"]) { try { db.exec(`ALTER TABLE jobs ADD COLUMN ${col}`); } catch { /* already there */ } }
   const now = () => Date.now();
   return {
     /** true if this id is new (process it); false if Slack already delivered it. */
@@ -34,9 +34,9 @@ export function openDb(path: string) {
       db.prepare("DELETE FROM seen_events WHERE at < ?").run(now() - 24 * 3600_000);
       return db.prepare("INSERT OR IGNORE INTO seen_events VALUES (?, ?)").run(id, now()).changes === 1;
     },
-    createJob(j: Pick<Job, "id" | "channel" | "thread_ts" | "requester" | "text" | "kind">) {
-      db.prepare("INSERT INTO jobs (id,state,channel,thread_ts,requester,text,kind,created_at) VALUES (?,?,?,?,?,?,?,?)")
-        .run(j.id, "queued", j.channel, j.thread_ts, j.requester, j.text, j.kind, now());
+    createJob(j: Pick<Job, "id" | "channel" | "thread_ts" | "requester" | "text" | "kind"> & { skill?: string }) {
+      db.prepare("INSERT INTO jobs (id,state,channel,thread_ts,requester,text,kind,created_at,skill) VALUES (?,?,?,?,?,?,?,?,?)")
+        .run(j.id, "queued", j.channel, j.thread_ts, j.requester, j.text, j.kind, now(), j.skill ?? "website");
     },
     getJob: (id: string) => db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as Job | undefined,
     update(id: string, patch: Partial<Omit<Job, "id">>) {
