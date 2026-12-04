@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { loadConfig } from "../src/config";
 import { openDb } from "../src/db";
 import { normalizeImage } from "../src/images";
+import { setRenderer } from "../src/skills/poster";
 import { notQuite, confirm, choose, approve, decline, runJob, type Notifier } from "../src/worker";
 
 // ── in-memory GitHub ──────────────────────────────────────
@@ -87,6 +88,7 @@ const SITE = {
 const SARA = { ops: [{ op: "upsert_person", attachment: 0, person: { name: "Sara Ali", group: "staff", title: { en: "Coordinator", ar: "منسقة" } } }] };
 let dir: string, gh: ReturnType<typeof fakeGitHub>, db: ReturnType<typeof openDb>, c: ReturnType<typeof loadConfig>, sent: any[], alerts: any[];
 let jobN = 0;
+let uploads: any[] = [];
 
 const fakeClaude = (response: unknown, opts: { fail?: string } = {}) => {
   const resp = join(dir, "resp.json"); writeFileSync(resp, JSON.stringify({ is_error: false, structured_output: response }));
@@ -96,14 +98,15 @@ const notifier: Notifier = {
   async status(job, m) { sent.push({ job: job.id, m }); if (!job.message_ts) job.message_ts = "1.1"; return "1.1"; },
   async note(job, m) { sent.push({ job: job.id, m, note: true }); },
   async alert(m) { alerts.push(m); },
+  async upload(job, data, name, title) { uploads.push({ job: job.id, name, title, bytes: data.length }); },
 };
-const newJob = (text: string) => { const id = `job${++jobN}`; db.createJob({ id, channel: "C1", thread_ts: "1.0", requester: "U1", text, kind: "edit" }); return db.getJob(id)!; };
+const newJob = (text: string, skill = "website") => { const id = `job${++jobN}`; db.createJob({ id, channel: "C1", thread_ts: "1.0", requester: "U1", text, kind: "edit", skill }); return db.getJob(id)!; };
 const last = (id: string) => sent.filter((s) => s.job === id).at(-1)!.m;
 const photo = async () => ({ ...(await normalizeImage(await sharp({ create: { width: 900, height: 900, channels: 3, background: "#468" } }).png().toBuffer())), name: "p" });
 const texts = (m: any) => JSON.stringify(m.blocks);
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "e2e-")); jobN = 0; sent = []; alerts = [];
+  dir = mkdtempSync(join(tmpdir(), "e2e-")); jobN = 0; sent = []; alerts = []; uploads = [];
   gh = fakeGitHub(SITE); vi.stubGlobal("fetch", (u: any, i: any) => gh.handler(String(u), i));
   db = openDb(":memory:");
   Object.assign(process.env, { SLACK_BOT_TOKEN: "x", SLACK_SIGNING_SECRET: "x", SLACK_CHANNEL_ID: "C1", GITHUB_OWNER: "o", GITHUB_REPO: "r", GITHUB_TOKEN: "t", PREVIEW_BASE_URL: "https://p.example.com", PREVIEW_ROOT: join(dir, "previews"), CLAUDE_BIN: join(dir, "claude"), DEPLOY_POLL_MS: "5", DRY_RUN: "0", CONFIRM_FIRST: "0" });
@@ -307,5 +310,53 @@ describe("asking for something that is already true", () => {
     expect(db.getJob(job.id)!.state).toBe("declined");
     expect(last(job.id).text).toMatch(/already like that/);
     expect(gh.prs.size).toBe(0);
+  });
+});
+
+
+describe("poster skill (a non-website skill through the same flow)", () => {
+  const POSTER = { data: { kind: "event", headline: "SMAIL Workshop at LEAP", subheadline: "Medical AI in practice", date: "March 3, 2027", place: "Riyadh", details: ["Open to all students"] }, understood: "An event poster for the SMAIL workshop." };
+  beforeEach(() => setRenderer(async () => Buffer.from("PNGDATA")));
+  it("preview in the thread, then Approve posts the final file; nothing is built before Approve", async () => {
+    fakeClaude(POSTER);
+    const job = newJob("make a poster for the SMAIL workshop at LEAP, March 3 2027, Riyadh", "poster");
+    await runJob(c, db, notifier, job, []);
+    expect(db.getJob(job.id)!.state).toBe("awaiting_approval");
+    expect(uploads).toHaveLength(1);                                   // the preview
+    expect(uploads[0].title).toMatch(/Preview/);
+    expect(texts(last(job.id))).toContain('"action_id":"approve"');
+    expect(gh.prs.size).toBe(0);                                       // never touches the website repo
+    await approve(c, db, notifier, job.id, "U2");
+    expect(db.getJob(job.id)!.state).toBe("live");
+    expect(uploads).toHaveLength(2);                                   // the final poster
+    expect(uploads[1].name).toMatch(/^smail-poster-.*\.png$/);
+    expect(last(job.id).text).toMatch(/final poster is attached/);
+  });
+  it("Decline discards without posting the final file", async () => {
+    fakeClaude(POSTER);
+    const job = newJob("poster for the workshop", "poster"); await runJob(c, db, notifier, job, []);
+    await decline(c, db, notifier, job.id, "U2");
+    expect(db.getJob(job.id)!.state).toBe("declined");
+    expect(uploads).toHaveLength(1);
+    expect(last(job.id).text).toMatch(/Discarded/);
+  });
+  it("asks when a fact is missing instead of inventing it", async () => {
+    fakeClaude({ question: "What date and place should I put on the poster?" });
+    const job = newJob("poster for our event", "poster"); await runJob(c, db, notifier, job, []);
+    expect(last(job.id).text).toMatch(/What date and place/);
+    expect(uploads).toHaveLength(0);
+  });
+  it("test mode never posts the final poster", async () => {
+    process.env.DRY_RUN = "1"; c = loadConfig(); fakeClaude(POSTER);
+    const job = newJob("poster", "poster"); await runJob(c, db, notifier, job, []);
+    await approve(c, db, notifier, job.id, "U2");
+    expect(uploads).toHaveLength(1);
+    expect(last(job.id).text).toMatch(/Test mode/);
+  });
+  it("a double click on Approve posts once", async () => {
+    fakeClaude(POSTER);
+    const job = newJob("poster", "poster"); await runJob(c, db, notifier, job, []);
+    await Promise.all([approve(c, db, notifier, job.id, "U1"), approve(c, db, notifier, job.id, "U2")]);
+    expect(uploads).toHaveLength(2);
   });
 });

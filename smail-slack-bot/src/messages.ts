@@ -134,10 +134,24 @@ export const STEPS = [
   "Building the change on a private copy",
   "Making your preview link",
 ];
-export function progress(current: number, detail?: string): Msg {
-  const lines = STEPS.map((label, i) =>
+export function progress(current: number, detail?: string, steps: string[] = STEPS): Msg {
+  const lines = steps.map((label, i) =>
     i < current ? `:white_check_mark: ${label}` : i === current ? `:hourglass_flowing_sand: *${label}…*${detail ? `\n      _${esc(detail)}_` : ""}` : `:white_large_square: ${label}`);
-  return msg(`${STEPS[Math.min(current, STEPS.length - 1)]}…`, section(lines.join("\n")), context("Nothing goes live until someone approves"));
+  return msg(`${steps[Math.min(current, steps.length - 1)]}…`, section(lines.join("\n")), context("Nothing is sent or published until someone approves"));
 }
 
 export const alreadyDone = (): Msg => msg("The website is already like that.", section(":ok_hand: The website is already like that, so there's nothing to change."));
+
+/** Review card for a non-website skill (the preview itself, such as an image, is uploaded in the thread). */
+export function skillReview(job: { id: string; requester: string }, label: string, items: Item[], approveText: string): Msg {
+  return msg(`${label}: ${items.map((i) => i.text).join("; ")}`.slice(0, 300),
+    { type: "header", text: { type: "plain_text", text: `${label}: please check` } },
+    ...items.slice(0, 8).map((it) => section(`*${esc(it.text)}*${it.detail ? `\n${esc(it.detail)}` : ""}`)),
+    { type: "actions", block_id: `job:${job.id}`, elements: [
+      { type: "button", action_id: "approve", style: "primary", value: job.id, text: { type: "plain_text", text: approveText } },
+      { type: "button", action_id: "decline", style: "danger", value: job.id, text: { type: "plain_text", text: "Discard" } },
+    ] },
+    context(`Asked by <@${job.requester}>`, "Nothing is sent or published until someone approves"));
+}
+export const skillDone = (actor: string, what: string): Msg => msg(`Done: ${what}`, section(`:white_check_mark: ${esc(what)}`), context(`Approved by <@${actor}>`));
+export const skillDiscarded = (actor: string): Msg => msg("Discarded", section(":x: *Discarded.* Nothing was sent or saved."), context(`By <@${actor}>`));
