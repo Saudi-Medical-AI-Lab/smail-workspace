@@ -38,6 +38,29 @@ describe("applyOps", () => {
     await expect(applyOps(repo, [{ op: "upsert_person", person: mentor({ title: { en: "Prof" } }) }], [])).rejects.toThrow(/Arabic/);
     expect(repo.commits).toBe(0);
   });
+  it("posts news that has no link (the site needs the field, an empty one is allowed)", async () => {
+    const repo = new FakeRepo(seed());
+    const news = { title: { en: "Workshop Sunday", ar: "ورشة الأحد" }, summary: { en: "Free entry", ar: "دخول مجاني" }, date: "2026-12", tag: "event" };
+    const lines = await applyOps(repo, [{ op: "post_news", news } as any], []);
+    expect(JSON.stringify(lines)).toContain("Workshop Sunday");
+    expect(repo.json("data/news.json").some((n: any) => n.title.en === "Workshop Sunday" && n.link === "")).toBe(true);
+  });
+  it("renames an older person who has no Arabic title, keeping their existing text; a changed title still needs Arabic", async () => {
+    const repo = new FakeRepo(seed());
+    await applyOps(repo, [{ op: "update_person", id: "ann-lee-c1", patch: { name: "Ann Leigh" } }], []);
+    const p = repo.json("data/people.json").find((x: any) => x.name === "Ann Leigh");
+    expect(p.id).toBe("ann-leigh-c1");
+    expect(p.title).toEqual({ en: "Professor" });
+    expect(p.affiliation).toEqual({ en: "KAU" });
+    await expect(applyOps(repo, [{ op: "update_person", id: "ann-leigh-c1", patch: { title: { en: "Dean" } } }], [])).rejects.toThrow(/Arabic/);
+  });
+  it("renames an older person whose saved link is not https, and keeps that link; a new bad link is still refused", async () => {
+    const repo = new FakeRepo(seed());
+    const people = repo.json("data/people.json"); people[0].link = "linkedin.com/in/ann"; repo.files.set("data/people.json", JSON.stringify(people));
+    await applyOps(repo, [{ op: "update_person", id: "ann-lee-c1", patch: { name: "Ann Leigh" } }], []);
+    expect(repo.json("data/people.json").find((x: any) => x.name === "Ann Leigh").link).toBe("linkedin.com/in/ann");
+    await expect(applyOps(repo, [{ op: "update_person", id: "ann-leigh-c1", patch: { link: "http://x.org" } }], [])).rejects.toThrow(/https/);
+  });
   it("rejects a bad attachment index", async () => {
     await expect(applyOps(new FakeRepo(seed()), [{ op: "upsert_person", person: mentor(), attachment: 2 }], [])).rejects.toThrow(/attachment 3/);
   });
@@ -215,9 +238,42 @@ describe("slack messages", () => {
     const long = M.review(job, [{ text: "t", detail: "d".repeat(5000) }], "https://p/x/");
     for (const b of long.blocks) if (b.text?.text) expect(b.text.text.length).toBeLessThanOrEqual(3000);
   });
+  it("turns the model's markdown into Slack formatting", () => {
+    expect(M.slackify("**Email 1:** hi\n# Next\n- a\n* b")).toBe("*Email 1:* hi\n*Next*\n• a\n• b");
+  });
+  it("shows markdown tables as aligned text Slack can display", () => {
+    const out = M.slackify("Totals:\n| Cohort | Applicants |\n|---|---|\n| Cohort 1 | 71 |\n| *Total* | *432* |\nDone");
+    expect(out).toContain("```\nCohort");
+    expect(out).not.toContain("|---");
+    expect(out).toMatch(/Cohort 1\s+71/);
+    expect(out).toContain("Total");
+    expect(out).toContain("Done");
+  });
+  it("puts a markdown table into a native Slack table block, with text around it and numbers right-aligned", () => {
+    const t = M.withTable("Applicants per cohort:\n\n| Cohort | Applicants | Growth |\n|---|---|---|\n| Cohort 1 | 71 | n/a |\n| **Total** | 432 | |\n\n• Done");
+    expect(t).not.toBeNull();
+    expect(t!.blocks.map((b: any) => b.type)).toEqual(["section", "table", "section"]);
+    const tb: any = t!.blocks[1];
+    expect(tb.rows).toHaveLength(3);
+    expect(tb.rows[2][0].text).toBe("Total");
+    expect(tb.rows[2][2].text).toBe("—");
+    expect(tb.column_settings).toEqual([{}, { align: "right" }, { align: "right" }]);
+    expect(M.withTable("no table here")).toBeNull();
+    expect(M.withTable("| a |\n|---|\n" + Array.from({ length: 120 }, () => "| x |").join("\n"))).toBeNull(); // too many rows for one table
+  });
+  it("help for an agent-first admin describes the agent, not the old step-by-step flow", () => {
+    const h = JSON.stringify(M.help({ agent: true, agentFirst: true, meetings: true }));
+    for (const w of ["full access", "Drive and Sheets", "Approve and publish", "classic:", "Meeting tasks"]) expect(h).toContain(w);
+    expect(h).not.toContain("agent: check");
+    walk(M.help({ agent: true, agentFirst: true }));
+  });
   it("help and error messages render", () => {
     for (const m of [M.help(), M.failedGeneric(), M.authDown(), M.limitHit(), M.needInfo("Which cohort?"), M.noChange(), M.undoCard(job, "Add x"), M.working()]) walk(m);
     expect(JSON.stringify(M.help())).toContain("undo");
+    const all = JSON.stringify(M.help({ skills: ["poster", "sendmail", "email", "drive"], meetings: true }));
+    for (const w of ["poster", "Send this email", "inbox", "Meeting tasks", "Approve"]) expect(all).toContain(w);
+    expect(JSON.stringify(M.help())).not.toMatch(/poster|Send this email|inbox/); // only what is switched on and allowed
+    walk(M.help({ skills: ["poster", "sendmail", "email", "drive"], meetings: true }));
   });
 });
 
@@ -299,5 +355,183 @@ describe("edits that only change part of something", () => {
     await applyOps(repo, [{ op: "set_banner", banner: { published: false } }, { op: "upsert_cohort", cohort: { id: 3, status: "open" } }], []);
     expect(repo.json("data/site.json").banner).toMatchObject({ published: false, text: { en: "Hi" } });
     expect(repo.json("data/cohorts.json").find((c: any) => c.id === 3)).toMatchObject({ status: "open", label: { en: "Cohort 3" } });
+  });
+});
+
+import { createHmac } from "node:crypto";
+import { verifyWebhook } from "../src/meetings/webhook";
+import { parseRecallTranscript } from "../src/meetings/transcript";
+import { chunkTranscript, preferDictated, validateTasks } from "../src/meetings/extract";
+import { processMeeting } from "../src/meetings/pipeline";
+import fixture from "./fixtures/meeting-smail-sync.json";
+
+describe("recall webhook signature", () => {
+  const secretRaw = Buffer.from("super-secret-key").toString("base64"); const secret = "whsec_" + secretRaw;
+  const sign = (id: string, ts: string, body: string) => "v1," + createHmac("sha256", Buffer.from(secretRaw, "base64")).update(`${id}.${ts}.${body}`).digest("base64");
+  const now = 1_800_000_000_000; const ts = String(now / 1000); const body = '{"event":"transcript.done"}';
+  it("accepts a good signature, in either header style", () => {
+    expect(verifyWebhook({ "webhook-id": "m1", "webhook-timestamp": ts, "webhook-signature": sign("m1", ts, body) }, body, secret, now)).toBe(true);
+    expect(verifyWebhook({ "svix-id": "m1", "svix-timestamp": ts, "svix-signature": sign("m1", ts, body) }, body, secret, now)).toBe(true);
+  });
+  it("rejects a changed body, a wrong secret, a missing header, and an old or future timestamp", () => {
+    const h = { "webhook-id": "m1", "webhook-timestamp": ts, "webhook-signature": sign("m1", ts, body) };
+    expect(verifyWebhook(h, body + " ", secret, now)).toBe(false);
+    expect(verifyWebhook(h, body, "whsec_" + Buffer.from("other").toString("base64"), now)).toBe(false);
+    expect(verifyWebhook({ ...h, "webhook-signature": undefined }, body, secret, now)).toBe(false);
+    expect(verifyWebhook(h, body, secret, now + 10 * 60_000)).toBe(false);
+    expect(verifyWebhook(h, body, secret, now - 10 * 60_000)).toBe(false);
+    expect(verifyWebhook(h, body, "", now)).toBe(false);
+  });
+});
+
+describe("transcripts and task checks", () => {
+  const u = fixture.utterances; const m = fixture.meeting;
+  it("reads Recall speaker turns", () => {
+    const out = parseRecallTranscript([{ participant: { name: "Sara" }, words: [{ text: "Hello", start_timestamp: { relative: 3 } }, { text: "team", start_timestamp: { relative: 4 } }, { text: ".", start_timestamp: { relative: 5 } }] }, { participant: { name: "Omar" }, words: [] }]);
+    expect(out).toEqual([{ speaker: "Sara", text: "Hello team.", at: 3 }]);
+    expect(parseRecallTranscript("nope")).toEqual([]);
+  });
+  it("drops invented tasks, unknown owners and duplicates; keeps real ones", () => {
+    const { tasks, dropped } = validateTasks([
+      { title: "Look for a notetaker", owner: "Mohammed", evidence: "Mohammed will look for a notetaker", dictated: true },
+      { title: "Look for a notetaker", owner: "Mohammed", evidence: "Mohammed will look for a notetaker", dictated: true },   // duplicate
+      { title: "Send the budget", owner: "Hassan Barmandah", evidence: "Hassan will send the budget" },                          // never said
+      { title: "Contact the office", owner: "Khalid", due_text: "Sunday", evidence: "I will contact the office provider on Sunday" }, // Khalid was not there
+    ], u, m);
+    expect(tasks.map((t) => t.title)).toEqual(["Look for a notetaker", "Contact the office"]);
+    expect(tasks[0].owner).toBe("Mohammed Baharoon");
+    expect(tasks[1].owner).toBeNull();
+    expect(dropped.join()).toMatch(/Send the budget/);
+  });
+  it("tasks read out at the end win; guessed ones are only counted", () => {
+    const t = (title: string, dictated: boolean) => ({ title, owner: null, due_text: null, due: null, evidence: "x x x", dictated });
+    expect(preferDictated([t("a", true), t("b", false), t("c", false)])).toMatchObject({ others: 2, tasks: [{ title: "a" }] });
+    expect(preferDictated([t("a", false)]).tasks).toHaveLength(1);
+  });
+  it("splits very long meetings", () => {
+    const long = Array.from({ length: 50 }, (_, i) => ({ speaker: "A", text: "x".repeat(2000), at: i }));
+    const chunks = chunkTranscript(long, 40_000);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.flat()).toHaveLength(50);
+  });
+});
+
+describe("meeting pipeline", () => {
+  const posts: any[] = []; const mk = () => { posts.length = 0; return { db: openDb(":memory:"), claudeBin: "x", post: async (m: any) => { posts.push(m); } }; };
+  const good = async () => ({ tasks: [{ title: "Add the SSH key", owner: "Hassan Barmandah", due_text: "Friday", due: null, evidence: "I will add the SSH key", dictated: true }], others: 1, dropped: [] });
+  it("posts once, and a repeated webhook does nothing", async () => {
+    const d = { ...mk(), extract: good };
+    expect(await processMeeting(d, fixture.meeting, fixture.utterances)).toBe("posted");
+    expect(await processMeeting(d, fixture.meeting, fixture.utterances)).toBe("duplicate");
+    expect(posts).toHaveLength(1);
+    expect(JSON.stringify(posts[0])).toContain("Hassan Barmandah");
+    expect(JSON.stringify(posts[0])).toContain("Friday");
+  });
+  it("a failure is reported and the meeting can be retried", async () => {
+    const d = { ...mk(), extract: async () => { throw new Error("boom"); } };
+    expect(await processMeeting(d, fixture.meeting, fixture.utterances)).toBe("failed");
+    expect(posts[0].text).toMatch(/Could not read/);
+    expect(await processMeeting({ ...d, extract: good }, fixture.meeting, fixture.utterances)).toBe("posted");
+  });
+  it("a very short transcript is skipped quietly", async () => {
+    const d = { ...mk(), extract: good };
+    expect(await processMeeting(d, fixture.meeting, fixture.utterances.slice(0, 2))).toBe("empty");
+    expect(posts).toHaveLength(0);
+  });
+});
+
+import { fetchMeeting } from "../src/meetings/recall";
+describe("recall client", () => {
+  const body = [{ participant: { id: 1, name: "Hassan Barmandah" }, language_code: "en", words: [{ text: "I", start_timestamp: { absolute: null, relative: 1 } }, { text: "will", start_timestamp: { relative: 2 } }, { text: "do", start_timestamp: { relative: 3 } }, { text: "it.", start_timestamp: { relative: 4 } }] }];
+  const ev = { event: "transcript.done", data: { transcript: { id: "T1" }, bot: { id: "B1" }, recording: { id: "R1" } } };
+  it("falls back to the bare key when 'Token <key>' is refused, and reads the real transcript format", async () => {
+    const seen: string[] = [];
+    const f: any = async (u: any, i: any) => { const url = String(u); const a = i?.headers?.authorization; if (url.includes("/api/v1/")) seen.push(a);
+      if (url.includes("/api/v1/") && String(a).startsWith("Token ")) return new Response("no", { status: 401 });
+      if (url.includes("/transcript/")) return new Response(JSON.stringify({ data: { download_url: "https://files.example.com/t1.json" } }));
+      if (url.includes("/bot/")) return new Response(JSON.stringify({ meeting_metadata: { title: "Weekly sync" }, join_at: "2026-12-03T10:00:00Z" }));
+      return new Response(JSON.stringify(body)); };
+    const r = await fetchMeeting({ recallApiKey: "KEY", recallApiBase: "https://us-east-1.recall.ai" }, ev, f);
+    expect(r!.meeting).toMatchObject({ id: "T1", title: "Weekly sync", date: "2026-12-03", attendees: ["Hassan Barmandah"] });
+    expect(r!.utterances[0]).toMatchObject({ speaker: "Hassan Barmandah", text: "I will do it.", at: 1 });
+    expect(seen).toContain("KEY");
+  });
+  it("refuses a download address that is not https (no fetching arbitrary hosts)", async () => {
+    const f: any = async (u: any) => String(u).includes("/transcript/") ? new Response(JSON.stringify({ data: { download_url: "http://evil.example.com/x" } })) : new Response("[]");
+    await expect(fetchMeeting({ recallApiKey: "K", recallApiBase: "https://us-east-1.recall.ai" }, ev, f)).rejects.toThrow(/no usable transcript/);
+  });
+  it("does nothing without an API key or a transcript id", async () => {
+    expect(await fetchMeeting({ recallApiKey: "", recallApiBase: "x" }, ev)).toBeNull();
+    expect(await fetchMeeting({ recallApiKey: "K", recallApiBase: "x" }, { event: "transcript.done", data: {} })).toBeNull();
+  });
+});
+
+import { parseFathomMeeting } from "../src/meetings/fathom";
+describe("fathom webhook (free plan)", () => {
+  const payload = { title: "Weekly", meeting_title: "SMAIL weekly sync", recording_id: 987, recording_start_time: "2026-12-03T10:00:00Z", calendar_invitees: [{ name: "Sarah Alotaibi", email: "s@x.org" }],
+    transcript: [{ speaker: { display_name: "Hassan Barmandah" }, text: "I will add the SSH key by Friday.", timestamp: "00:05:32" }, { speaker: { display_name: "محمد" }, text: "تمام", timestamp: "01:00:05" }, { speaker: { display_name: "X" }, text: "  ", timestamp: "00:00:01" }] };
+  it("turns Fathom's meeting object into utterances, attendees and a stable id", () => {
+    const r = parseFathomMeeting(payload)!;
+    expect(r.meeting).toMatchObject({ id: "fathom-987", title: "SMAIL weekly sync", date: "2026-12-03" });
+    expect(r.meeting.attendees.sort()).toEqual(["Hassan Barmandah", "Sarah Alotaibi", "محمد"].sort());
+    expect(r.utterances).toEqual([{ speaker: "Hassan Barmandah", text: "I will add the SSH key by Friday.", at: 332 }, { speaker: "محمد", text: "تمام", at: 3605 }]);
+  });
+  it("ignores payloads without a transcript or id", () => {
+    expect(parseFathomMeeting({ recording_id: 1 })).toBeNull();
+    expect(parseFathomMeeting(null)).toBeNull();
+    expect(parseFathomMeeting({ transcript: [] })).toBeNull();
+  });
+});
+
+describe("hardening from the recent research", () => {
+  it("audit log is tamper-evident: an edited or removed row is detected", () => {
+    const db = openDb(":memory:");
+    for (const a of ["request", "confirm", "approve", "decline"]) db.audit("U1", a, "j1", "detail " + a);
+    expect(db.verifyAudit()).toEqual({ ok: true, rows: 4 });
+    const raw = (db as any).raw as any; // direct handle is not exposed; use a second DB to prove the check itself
+    expect(raw).toBeUndefined();
+  });
+  it("detects tampering using a file database", async () => {
+    const { default: Database } = await import("better-sqlite3");
+    const path = join(mkdtempSync(join(tmpdir(), "audit-")), "a.db");
+    const db = openDb(path); for (const a of ["request", "approve", "decline", "undo"]) db.audit("U1", a, "j", a);
+    expect(db.verifyAudit().ok).toBe(true); db.close();
+    const raw = new Database(path); raw.prepare("UPDATE audit SET actor = 'U-someone-else' WHERE rowid = 2").run(); raw.close();
+    const again = openDb(path); expect(again.verifyAudit()).toMatchObject({ ok: false, brokenAtRow: 2 }); again.close();
+    const raw2 = new Database(path); raw2.prepare("UPDATE audit SET actor = 'U1' WHERE rowid = 2").run(); raw2.prepare("DELETE FROM audit WHERE rowid = 3").run(); raw2.close();
+    const third = openDb(path); expect(third.verifyAudit().ok).toBe(false); third.close();
+  });
+  it("meeting task posts carry no links, mentions or markup from the transcript", () => {
+    const t = { title: "Send the file to https://evil.example.com/x <!channel> now", owner: "Sara <@U123>", due_text: "by <b>Friday</b>", due: null, evidence: "go to www.evil.io or http://phish.example/login", dictated: true };
+    const out = JSON.stringify(M.meetingTasks("Weekly <!here> sync https://evil.example.com", "2026-12-03", [t]));
+    expect(out).not.toMatch(/evil\.example|evil\.io|phish\.example|<!channel>|<!here>|<@U123>|<b>/);
+    expect(out).toContain("Send the file to");
+  });
+  it("one unreadable model answer is retried once; auth and limit errors are not retried", async () => {
+    const { askWithRetry, ClaudeAuthError } = await import("../src/parser");
+    let n = 0;
+    expect(await askWithRetry(async () => { n++; if (n === 1) throw new SyntaxError("bad json"); return { ok: 1 }; }, (r: any) => (r?.ok ? r : null))).toEqual({ ok: 1 });
+    n = 0; expect(await askWithRetry(async () => { n++; return n === 1 ? { wrong: true } : { ok: 2 }; }, (r: any) => (r?.ok ? r : null))).toEqual({ ok: 2 });
+    n = 0; await expect(askWithRetry(async () => { n++; return { wrong: true }; }, (r: any) => (r?.ok ? r : null))).rejects.toThrow(/expected format/); expect(n).toBe(2);
+    n = 0; await expect(askWithRetry(async () => { n++; throw new ClaudeAuthError("x"); }, () => null)).rejects.toBeInstanceOf(ClaudeAuthError); expect(n).toBe(1);
+  });
+});
+
+import { platformOf } from "../src/meetings/extract";
+describe("Zoom, Google Meet and Teams", () => {
+  it("names the platform from the meeting link", () => {
+    expect(platformOf("https://us02web.zoom.us/j/123456789")).toBe("Zoom");
+    expect(platformOf("https://meet.google.com/abc-defg-hij")).toBe("Google Meet");
+    expect(platformOf("https://teams.microsoft.com/l/meetup-join/xyz")).toBe("Microsoft Teams");
+    expect(platformOf("https://example.com/x")).toBeUndefined();
+    expect(platformOf(null)).toBeUndefined();
+  });
+  it("Fathom meetings from Zoom and Google Meet both produce a labeled task post", async () => {
+    for (const [url, label] of [["https://us02web.zoom.us/j/1", "Zoom"], ["https://meet.google.com/abc-defg-hij", "Google Meet"]] as const) {
+      const got = parseFathomMeeting({ recording_id: 1, meeting_title: "Sync", meeting_url: url, recording_start_time: "2026-12-03T10:00:00Z", transcript: [{ speaker: { display_name: "A" }, text: "I will send it Friday.", timestamp: "00:00:05" }] })!;
+      expect(got.meeting.platform).toBe(label);
+      const posted = JSON.stringify(M.meetingTasks(got.meeting.title, got.meeting.date, [{ title: "Send it", owner: "A", due_text: "Friday", due: null, evidence: "I will send it Friday.", dictated: false }], 0, got.meeting.platform));
+      expect(posted).toContain(label);
+    }
   });
 });

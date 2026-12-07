@@ -1,8 +1,10 @@
 import type { Skill } from "./types";
 import { poster } from "./poster";
+import { sendmail } from "./sendmail";
+import { drive, email } from "./read";
 
 /** All skills. The website skill is the original flow in worker.ts and is not listed here. */
-export const SKILLS: Record<string, Skill> = { poster };
+export const SKILLS: Record<string, Skill> = { sendmail, poster, email, drive };
 
 /** Which skills are switched on, from SKILLS_ENABLED (comma separated). Off by default. */
 export const enabledSkills = (env = process.env.SKILLS_ENABLED ?? ""): string[] =>
@@ -11,9 +13,9 @@ export const enabledSkills = (env = process.env.SKILLS_ENABLED ?? ""): string[] 
 /** Cheap routing: an explicit "poster:" prefix, or clear words. Anything else is the website skill. */
 export function routeSkill(text: string, enabled = enabledSkills()): string {
   const t = text.trim().toLowerCase();
-  for (const name of enabled) {
-    if (t.startsWith(name + ":") || SKILLS[name].matches(t)) return name;
-  }
+  for (const name of enabled) if (t.startsWith(name + ":")) return name;                       // explicit always wins
+  if (/^(add|post|set|hide|show|remove|delete|change|update|move|open|close|mark|undo|rename)\b/.test(t)) return "website"; // editing verbs mean the website
+  for (const name of Object.keys(SKILLS)) if (enabled.includes(name) && SKILLS[name].matches(t)) return name; // first match in the order of SKILLS (sendmail before the read-only email skill)
   return "website";
 }
 

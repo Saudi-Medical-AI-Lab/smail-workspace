@@ -20,7 +20,7 @@ export function loadConfig() {
     githubOwner: need("GITHUB_OWNER"),
     githubRepo: need("GITHUB_REPO"),
     githubBranch: process.env.GITHUB_BRANCH ?? "main",
-    githubToken: need("GITHUB_TOKEN"),
+    githubToken: process.env.GITHUB_APP_ID ? "" : need("GITHUB_TOKEN"), // with a GitHub App the token is minted at startup (see githubapp.ts)
     authorName: process.env.COMMIT_AUTHOR_NAME,
     authorEmail: process.env.COMMIT_AUTHOR_EMAIL,
     previewRoot: process.env.PREVIEW_ROOT ?? "/var/www/previews",
@@ -30,6 +30,11 @@ export function loadConfig() {
     claudeBin: process.env.CLAUDE_BIN ?? "claude",
     claudeTimeoutMs: Number(process.env.CLAUDE_TIMEOUT_MS ?? 120_000),
     siteUrl: process.env.SITE_URL ?? "https://smail.org.sa",
+    meetingsChannelId: process.env.MEETINGS_CHANNEL_ID ?? "",          // where task lists are posted
+    fathomWebhookSecret: process.env.FATHOM_WEBHOOK_SECRET ?? "",
+    recallWebhookSecret: process.env.RECALL_WEBHOOK_SECRET ?? "",
+    recallApiKey: process.env.RECALL_API_KEY ?? "",
+    recallApiBase: (process.env.RECALL_API_BASE ?? "https://us-east-1.recall.ai").replace(/\/$/, ""),
     confirmFirst: process.env.CONFIRM_FIRST !== "0", // show "here is what I understood" before building a preview
     dryRun: process.env.DRY_RUN === "1", // build previews but never merge
     deployPollMs: Number(process.env.DEPLOY_POLL_MS ?? 20_000), // how often to check that GitHub Pages has the change

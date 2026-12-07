@@ -64,7 +64,7 @@ export async function applyOps(repo: RepoPort, ops: Op[], attachments: Attachmen
         break;
       }
       case "post_news": {
-        const news: Record<string, unknown> = { ...op.news };
+        const news: Record<string, unknown> = { ...op.news, link: (op.news as any).link ?? "" }; // the site schema needs a link field, an empty one is allowed
         const a = attach(attachments, op.attachment);
         if (a) news.logo = await putImage(repo, "news", slug(String((news.title as any)?.en ?? "news")), a);
         const r: any = await svc.postNews(news);

@@ -1,0 +1,45 @@
+{
+  "meeting": {
+    "id": "fx-3",
+    "title": "Coffee catch-up",
+    "date": "2026-12-07",
+    "attendees": [
+      "Mohammed Baharoon",
+      "Hassan Barmandah"
+    ]
+  },
+  "utterances": [
+    {
+      "speaker": "Mohammed Baharoon",
+      "at": 5,
+      "text": "How was your weekend? I finally watched that match everyone was talking about."
+    },
+    {
+      "speaker": "Hassan Barmandah",
+      "at": 30,
+      "text": "It was good. I think the program is going really well, the students seem happy."
+    },
+    {
+      "speaker": "Mohammed Baharoon",
+      "at": 70,
+      "text": "Yeah, I was just thinking out loud about maybe having more mentors one day, but nothing concrete."
+    },
+    {
+      "speaker": "Hassan Barmandah",
+      "at": 110,
+      "text": "Sure. Anyway, nothing to decide today. Let's just keep going as we are."
+    },
+    {
+      "speaker": "Mohammed Baharoon",
+      "at": 140,
+      "text": "Agreed. Talk next week."
+    }
+  ],
+  "gold": [],
+  "must_not": [
+    "mentor",
+    "weekend",
+    "match"
+  ],
+  "expect_zero": true
+}

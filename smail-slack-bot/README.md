@@ -19,6 +19,20 @@ The bot reads every message in its channel (no @mention needed) and stays silent
 - 👀 appears on your message the moment the bot has it (needs the `reactions:write` permission), and turns into ✅ when it has answered, 💬 when it is waiting for your "Yes", or ❌ if something failed.
 - A live checklist in the thread shows the stage: message received, Claude reading the request, building the change on a private copy (with what is being applied), making the preview link. It ends in the preview card.
 
+## More skills (switched off until you list them)
+`SKILLS_ENABLED=poster,email,drive`, for named Slack users only. Every skill uses the same flow: Claude (no tools) returns JSON, code checks it and prepares a preview, a person presses Approve, and one action happens.
+- **poster:** brand template with the SMAIL logo, English or Arabic (right to left), rendered to an image; preview in the thread, final file on Approve.
+- **email / drive:** read only (Gmail and Drive read scopes, no send, share or edit code exists). They show a summary or a draft in Slack for a person to use.
+- **meetings to tasks:** Recall.ai tells the bot when a transcript is ready (`/recall/webhook`, signature and age checked). Claude extracts tasks (owner and deadline stay empty unless clearly said; tasks need a quote from the transcript; tasks read out at the end win), and one post goes to `MEETINGS_CHANNEL_ID`. A repeated webhook posts nothing twice. Check extraction quality with `npx tsx scripts/eval-extract.mts`.
+
+## Privacy and data handling (not legal advice)
+- **What is stored:** the bot keeps request text, the preview summary, and an audit trail (who asked, confirmed, approved, declined, when). It never stores transcripts, emails, Drive files or images: those are read, used, and dropped. Meeting tasks keep only the task text, a short quote, and a hash key to avoid duplicates.
+- **Audit log:** append-only, and each row includes a hash of the previous one, so an edited or removed row is detected. Check it with `db.verifyAudit()`.
+- **Data leaves the country:** transcripts, emails and messages are sent to Anthropic (Claude) and, for meetings, to Fathom or Recall.ai. Under Saudi PDPL that is likely a cross-border transfer. Tell meeting participants a notetaker is present, keep access narrow, and check the current PDPL text and SDAIA guidance (the implementing rules were under consultation in late 2026).
+- **Least access:** Gmail and Drive are read-only. The model has no tools, no files, no tokens and no internet. Nothing is sent, shared or published without a person pressing Approve (the only automatic post is the meeting task list, into one Slack channel, with links and mentions removed).
+
+Design references: Meta's "Agents Rule of Two" (never combine untrusted input, private data, and the power to act), "CaMeL" (keep untrusted data out of control flow), and "The Attacker Moves Second" (prompt-level defenses fail against adaptive attackers, so limits live in code).
+
 ## Untrusted input (prompt injection, SQL injection)
 Based on the OWASP LLM01 guidance and the "lethal trifecta" / agent design-patterns work (Willison; Beurer-Kellner et al.): the model has no tools, files, tokens or internet, so even a successful injection can only produce text or a list of edits. Those edits are re-validated by code, limited to allowed files, shown to a person, and need Approve. Replies are plain text with links removed (except smail.org.sa) and mentions neutralized. Messages aimed at other people are ignored. The database uses bound parameters only, and the one dynamic part (column names in `update`) is checked against a fixed list.
 

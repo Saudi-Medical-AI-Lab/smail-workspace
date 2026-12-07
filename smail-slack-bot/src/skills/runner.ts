@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Config } from "../config";
 import type { Db, Job } from "../db";
 import * as M from "../messages";
-import { runClaude } from "../parser";
+import { askWithRetry, runClaude } from "../parser";
 import { failJob, type Notifier } from "../worker";
 import { SKILLS } from "./index";
 import { envelope, type Skill } from "./types";
@@ -19,9 +19,7 @@ export async function runSkillJob(c: Config, db: Db, n: Notifier, job: Job, quie
     if (!skill) throw new Error(`Unknown skill ${job.skill}`);
     db.update(job.id, { state: "parsing" });
     if (!quiet) await n.status(job, M.progress(1, undefined, skill.steps));
-    const parsed = Env.safeParse(await runClaude(c.claudeBin, skill.prompt(job.text), c.claudeTimeoutMs, { system: skill.system, schema: envelope(skill.dataSchema) }));
-    if (!parsed.success) throw new Error("The model's answer did not match the expected format.");
-    const env = parsed.data;
+    const env = await askWithRetry(() => runClaude(c.claudeBin, skill.prompt(job.text), c.claudeTimeoutMs, { system: skill.system, schema: envelope(skill.dataSchema) }), (raw) => { const p = Env.safeParse(raw); return p.success ? p.data : null; });
     if (!env.data) {
       if (env.ignore && !env.reply) { db.update(job.id, { state: "declined", error: "ignored (not a request)" }); if (!quiet) await n.remove?.(job); return; }
       db.update(job.id, { state: "declined", error: env.question ?? "chat reply" });

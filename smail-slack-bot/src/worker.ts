@@ -26,7 +26,7 @@ export interface Notifier {
 
 const repoFor = (c: Config, branch: string) =>
   new GitHubRepo({ owner: c.githubOwner, repo: c.githubRepo, branch, token: c.githubToken, authorName: c.authorName, authorEmail: c.authorEmail });
-const adminFor = (c: Config) => new GitHubAdmin({ owner: c.githubOwner, repo: c.githubRepo, token: c.githubToken, base: c.githubBranch });
+export const adminFor = (c: Config) => new GitHubAdmin({ owner: c.githubOwner, repo: c.githubRepo, token: c.githubToken, base: c.githubBranch });
 
 /** Runs one queued job: parse -> branch -> apply -> validate -> preview -> ask for approval. */
 export async function runJob(c: Config, db: Db, n: Notifier, job: Job, attachments: Attachment[], quiet = false, skipConfirm = false): Promise<void> {
