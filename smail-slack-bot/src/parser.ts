@@ -41,17 +41,17 @@ export function buildPrompt(text: string, attachments: number, summary: Summary)
   ].join("\n");
 }
 
-export async function runClaude(bin: string, prompt: string, timeoutMs: number): Promise<unknown> {
+export async function runClaude(bin: string, prompt: string, timeoutMs: number, opts: { system?: string; schema?: object } = {}): Promise<unknown> {
   // Empty cwd: no CLAUDE.md or project files to pick up. No tools at all. Nothing is saved to disk.
   const cwd = await mkdtemp(join(tmpdir(), "smail-parse-"));
   try {
     const args = [
       "-p",
       "--output-format", "json",
-      "--json-schema", JSON.stringify(PARSE_JSON_SCHEMA),
+      "--json-schema", JSON.stringify(opts.schema ?? PARSE_JSON_SCHEMA),
       "--tools", "",
       "--no-session-persistence",
-      "--append-system-prompt", SYSTEM,
+      "--append-system-prompt", opts.system ?? SYSTEM,
       ...(process.env.CLAUDE_MODEL ? ["--model", process.env.CLAUDE_MODEL] : []), // a smaller model saves subscription usage
     ];
     const out = await new Promise<string>((resolve, reject) => {
@@ -89,11 +89,25 @@ export async function runClaude(bin: string, prompt: string, timeoutMs: number):
   }
 }
 
+/** Models sometimes return JSON that does not fit the schema or cannot be read. One more try fixes most of it; two failures are reported. */
+export async function askWithRetry<T>(ask: () => Promise<unknown>, check: (raw: unknown) => T | null, tries = 2): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const out = check(await ask());
+      if (out !== null) return out;
+    } catch (e) {
+      if (e instanceof ClaudeAuthError || e instanceof ClaudeLimitError) throw e; // retrying cannot help these
+      if (!(e instanceof SyntaxError)) throw e;                                  // only unreadable JSON is retried
+      last = e;
+    }
+  }
+  throw new Error("The model's answer did not match the expected format." + (last ? "" : ""));
+}
+
 export async function parseRequest(bin: string, text: string, attachments: number, summary: Summary, timeoutMs: number): Promise<ParseResult> {
-  const raw = await runClaude(bin, buildPrompt(text, attachments, summary), timeoutMs);
-  const r = ParseResult.safeParse(raw);
-  if (!r.success) throw new Error("The model's answer did not match the expected format.");
-  return r.data;
+  const prompt = buildPrompt(text, attachments, summary);
+  return askWithRetry(() => runClaude(bin, prompt, timeoutMs), (raw) => { const r = ParseResult.safeParse(raw); return r.success ? r.data : null; });
 }
 
 /** Messages that need no model call at all (emoji-only, "ok", "lol"...). Saves subscription usage. */

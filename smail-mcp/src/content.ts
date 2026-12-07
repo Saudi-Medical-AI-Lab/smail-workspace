@@ -100,10 +100,12 @@ export class ContentService {
       const i = people.findIndex((p) => p.id === id);
       if (i < 0) throw new ToolError(`No person with id "${id}". Use list_content to see ids.`, "not_found");
       const cur = people[i];
-      const base = { name: cur.name, group: cur.group, cohort: cur.cohort ?? undefined, title: cur.title, affiliation: cur.affiliation, link: cur.link, mentor: cur.mentor, region: cur.region, image: cur.image };
       const { placeholder, ...rest } = patch as any;
+      // Older entries often have no Arabic title or affiliation, or a link that is not https. Only the fields this edit changes are checked,
+      // so renaming or moving such a person still works and everything else about them is kept exactly as it is.
+      const base = { name: cur.name, group: cur.group, cohort: cur.cohort ?? undefined };
       const input = parse(PersonInput, { ...Object.fromEntries(Object.entries(base).filter(([, v]) => v !== undefined && v !== null)), ...rest, ...(placeholder ? {} : {}) });
-      const needsCohort = this.checkPerson(input, cohorts);
+      const needsCohort = this.checkPerson({ ...input, title: input.title ?? cur.title, affiliation: input.affiliation ?? cur.affiliation } as PersonInput, cohorts);
       const cohort = needsCohort ? input.cohort! : null;
       const newId = slug(input.name) + (cohort ? `-c${cohort}` : "");
       if (newId !== id && people.some((p) => p.id === newId)) throw new ToolError(`There is already someone with that name in that group and cohort ("${newId}").`, "conflict");

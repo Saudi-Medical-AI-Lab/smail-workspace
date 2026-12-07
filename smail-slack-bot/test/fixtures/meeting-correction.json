@@ -1,0 +1,68 @@
+{
+  "meeting": {
+    "id": "fx-4",
+    "title": "Conference planning",
+    "date": "2026-12-08",
+    "attendees": [
+      "Mohammed Baharoon",
+      "Hassan Barmandah",
+      "Sarah Alotaibi"
+    ]
+  },
+  "utterances": [
+    {
+      "speaker": "Mohammed Baharoon",
+      "at": 10,
+      "text": "Hassan, can you book the venue visit with SDAIA by Wednesday?"
+    },
+    {
+      "speaker": "Hassan Barmandah",
+      "at": 25,
+      "text": "Yes I'll do it."
+    },
+    {
+      "speaker": "Sarah Alotaibi",
+      "at": 60,
+      "text": "Actually Hassan is travelling on Tuesday. Let me take the venue visit instead, I'll call them tomorrow."
+    },
+    {
+      "speaker": "Mohammed Baharoon",
+      "at": 80,
+      "text": "Good, Sarah takes the venue visit then. Hassan, you send the speaker list instead, by Thursday."
+    },
+    {
+      "speaker": "Hassan Barmandah",
+      "at": 100,
+      "text": "Fine, speaker list by Thursday."
+    },
+    {
+      "speaker": "Mohammed Baharoon",
+      "at": 130,
+      "text": "Khalid said he would design the poster, but Khalid is not on this call so we need to confirm with him."
+    },
+    {
+      "speaker": "Mohammed Baharoon",
+      "at": 160,
+      "text": "And somebody should look at the budget at some point, no rush."
+    }
+  ],
+  "gold": [
+    {
+      "owner": "Sarah Alotaibi",
+      "must": [
+        "venue"
+      ],
+      "due_text": "tomorrow"
+    },
+    {
+      "owner": "Hassan Barmandah",
+      "must": [
+        "speaker"
+      ],
+      "due_text": "Thursday"
+    }
+  ],
+  "must_not": [
+    "book the venue visit with SDAIA by Wednesday"
+  ]
+}
